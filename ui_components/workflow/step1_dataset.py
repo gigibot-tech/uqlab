@@ -34,6 +34,15 @@ def render_step1_dataset(
         help="Registry-driven list — MNIST uses synthetic noise only.",
     )
     st.caption(DATASET_CATALOG[dataset_choice]["description"])
+    catalog_entry = DATASET_CATALOG[dataset_choice]
+    if catalog_entry.get("kind") in ("preference_pairs", "scored_summaries"):
+        st.info(
+            "This is a text / summarization corpus. Open **PrefSum** instead: "
+            "`streamlit run streamlit_app_prefsum.py`. Classification Steps 2–5 "
+            "stay on image datasets."
+        )
+        return True
+
     spec = get_dataset_spec(dataset_choice)
 
     if spec.supports_human_noise:

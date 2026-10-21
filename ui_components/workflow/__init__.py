@@ -14,6 +14,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "get_per_class_config_summary": "step3_per_class_table",
     "render_step4_evaluation": "step4_evaluation",
     "render_step5_review": "step5_review",
+    "render_summarization_runs": "summarization_runs",
 }
 
 __all__ = list(_LAZY_EXPORTS.keys())
