@@ -1,4 +1,7 @@
-"""Create and list summarization runs under ``data/experiments/<id>/``."""
+"""Create and list summarization runs under ``data/experiments/<id>/``.
+
+Also holds the PrefSum experiment-cube selection helpers (checkpoint × adapter × metric).
+"""
 
 from __future__ import annotations
 
@@ -10,18 +13,23 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pandas as pd
+
 from uqlab.data.text_registry import PREFERENCE_SET_NAMES, get_text_dataset_spec
 from uqlab.runtime_paths import experiment_dir, experiment_results_dir, experiments_root
 from uqlab.summarization.annotated_news import (
     CHECKPOINT_SET_NAMES,
+    adapter_order,
     annotated_news_root,
     copy_preference_pairs,
     count_jsonl_rows,
     list_checkpoint_runs,
+    set_means_by_checkpoint,
 )
+from uqlab.summarization.metrics import METRICS
 
 
-DEFAULT_BASE_MODEL = "HuggingFaceTB/SmolLM2-135M-Instruct"
+DEFAULT_BASE_MODEL = "ibm-granite/granite-3.3-2b-instruct"
 
 
 @dataclass(frozen=True)
@@ -288,3 +296,51 @@ def load_summarization_run(experiment_id: str) -> SummarizationRunStore:
     if not root.is_dir():
         raise FileNotFoundError(root)
     return SummarizationRunStore(experiment_id=experiment_id, root=root)
+
+
+# --- Experiment data cube (selection only; UI stays in summarization_runs) ---
+
+
+@dataclass(frozen=True)
+class CubeSelection:
+    """One cell: metric (Z) × checkpoint (X) × adapter (Y); optional article drill-down."""
+
+    metric: str
+    checkpoint: str | None = None
+    adapter: str | None = None
+    item_id: str | None = None
+
+
+def default_cube_selection() -> CubeSelection:
+    return CubeSelection(metric=METRICS[0].key)
+
+
+def cube_means_slice(news_root: Path, metric: str) -> pd.DataFrame:
+    """Checkpoint × adapter means for one metric. Empty if unscored."""
+    means = set_means_by_checkpoint(news_root, metric)
+    if not means:
+        return pd.DataFrame()
+    adapters = adapter_order({name for scores in means.values() for name in scores})
+    checkpoints = sorted(means.keys())
+    return pd.DataFrame(
+        {
+            name: [means[ckpt].get(name, float("nan")) for ckpt in checkpoints]
+            for name in adapters
+        },
+        index=checkpoints,
+    )
+
+
+def cube_cell_value(news_root: Path, selection: CubeSelection) -> float | None:
+    """Mean for ``(checkpoint, adapter, metric)``, or None if missing."""
+    if not selection.checkpoint or not selection.adapter:
+        return None
+    frame = cube_means_slice(news_root, selection.metric)
+    if frame.empty or selection.checkpoint not in frame.index:
+        return None
+    if selection.adapter not in frame.columns:
+        return None
+    value = frame.loc[selection.checkpoint, selection.adapter]
+    if value != value:
+        return None
+    return float(value)
