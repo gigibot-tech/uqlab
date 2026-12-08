@@ -10,10 +10,14 @@ import streamlit as st
 from pydantic import BaseModel, ConfigDict
 
 from uqlab.summarization.metrics import (
+    bert_score_available,
     lexical_breakdown,
     lexical_metric_keys,
     metric_keys,
     metric_labels,
+    non_h_bert_scores,
+    non_h_breakdown,
+    non_h_metric_keys,
 )
 from uqlab.ui_components.workflow.prefsum.helpers import (
     all_metrics_ab_frame,
@@ -63,6 +67,16 @@ def _render_metric_parts(
         else:
             column.caption(f"Saved: {saved:.3f}")
     column.code(parts.get("formula") or "", language="text")
+    if parts.get("library") == "bert_score":
+        column.caption(
+            f"Library ``bert_score`` · model `{parts.get('model') or '—'}` · "
+            "P→faithfulness, R→coverage (no token list)."
+        )
+        cov, faith = parts.get("coverage"), parts.get("faithfulness")
+        if cov == cov and faith == faith:
+            column.caption(f"R(cov)={cov:.3f} · P(faith)={faith:.3f}")
+        return
+
     column.caption(
         f"counts · shared={parts.get('n_shared', '—')} · "
         f"article={parts.get('n_article', '—')} · "
@@ -461,8 +475,8 @@ class CheckpointComparePanel(BaseModel):
                 width="stretch",
             )
             st.caption(
-                "Rows = metric keys (`lexical_*`, `llm_*`, length). "
-                "LLM cells are 1–5; lexical are word-overlap fractions."
+                "Rows = metric keys (`lexical_*`, `non_h_*`, `llm_*`, length). "
+                "LLM cells are 1–5; lexical = word overlap; non_h = BERTScore."
             )
 
         if article:
@@ -503,6 +517,78 @@ class CheckpointComparePanel(BaseModel):
                         (right.get("metrics") or {}).get(lex_key),
                         lex_key,
                     )
+
+            st.markdown(
+                f"**Non-heuristic (BERTScore) · `{focus}`** "
+                "(P≈faithfulness, R≈coverage)"
+            )
+            st.caption(
+                "Library ``bert-score`` with `bert-base-multilingual-cased`. "
+                "Runs on demand (loads a small encoder once)."
+            )
+            cache_key = f"non_h_bert::{focus}::{item_id}::{left_name}::{right_name}"
+            if not bert_score_available():
+                st.info(
+                    "Install `bert-score` to enable non_h_* metrics "
+                    "(`uv add bert-score` in uqlab-streamlit)."
+                )
+            elif st.button(
+                "Compute non_h coverage / faithfulness",
+                key=f"btn-non-h-bert-{focus}-{item_id}",
+            ):
+                with st.spinner("BERTScore…"):
+                    try:
+                        left_scores = non_h_bert_scores(
+                            left.get("summary") or "", article
+                        )
+                        right_scores = non_h_bert_scores(
+                            right.get("summary") or "", article
+                        )
+                        st.session_state[cache_key] = {
+                            "left": left_scores,
+                            "right": right_scores,
+                        }
+                    except Exception as exc:
+                        st.error(str(exc))
+            cached = st.session_state.get(cache_key)
+            if cached:
+                for nh_key in non_h_metric_keys():
+                    left_parts = non_h_breakdown(
+                        left.get("summary") or "",
+                        article,
+                        nh_key,
+                        scores=cached["left"],
+                    )
+                    right_parts = non_h_breakdown(
+                        right.get("summary") or "",
+                        article,
+                        nh_key,
+                        scores=cached["right"],
+                    )
+                    left_s = left_parts.get("score")
+                    right_s = right_parts.get("score")
+                    left_txt = f"{left_s:.3f}" if left_s == left_s else "—"
+                    right_txt = f"{right_s:.3f}" if right_s == right_s else "—"
+                    with st.expander(
+                        f"{metric_labels().get(nh_key, nh_key)} · "
+                        f"A={left_txt} / B={right_txt}",
+                        expanded=(nh_key == "non_h_coverage"),
+                    ):
+                        build_a, build_b = st.columns(2)
+                        _render_metric_parts(
+                            build_a,
+                            left_name,
+                            left_parts,
+                            (left.get("metrics") or {}).get(nh_key),
+                            nh_key,
+                        )
+                        _render_metric_parts(
+                            build_b,
+                            right_name,
+                            right_parts,
+                            (right.get("metrics") or {}).get(nh_key),
+                            nh_key,
+                        )
 
         st.markdown(f"**LLM coverage key facts · `{focus}`**")
         st.caption(

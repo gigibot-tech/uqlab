@@ -21,7 +21,7 @@ from uqlab.summarization.annotated_news_paths import (
     list_facets,  # PrefSumEvalContract surface
     _overlap_pct,
 )
-from uqlab.summarization.annotated_pair_data import (
+from uqlab.summarization._annotated_pair_data import (
     list_checkpoint_runs,
     load_article_split,
     pair_file_item_ids,
@@ -638,7 +638,8 @@ def list_eval_inventory(news_root: Path) -> list[dict[str, Any]]:
 
 def score_labels_for_checkpoint(news_root: Path, checkpoint: str) -> list[str]:
     """Preferred score labels for a train checkpoint (fair first, then insample LEAK)."""
-    ordered: list[str] = [checkpoint]
+    # Bare label = val bake-off; ``_test`` = 85-article held-out test (eval_heldout --split test).
+    ordered: list[str] = [checkpoint, f"{checkpoint}_test"]
     for split in ("val", "test"):
         ordered.append(f"{checkpoint}_insample_LEAK_{split}")
     root = dpo_scores_root(news_root)
@@ -647,6 +648,9 @@ def score_labels_for_checkpoint(news_root: Path, checkpoint: str) -> list[str]:
             label = _score_stem_from_filename(path.name)
             if label and label not in ordered:
                 ordered.append(label)
+        test_label = f"{checkpoint}_test"
+        if any(root.glob(f"{test_label}*")) and test_label not in ordered:
+            ordered.append(test_label)
     # Prefer labels that actually have artifacts first for UI defaults.
     present = {item["label"] for item in list_score_artifacts(news_root)}
     with_data = [name for name in ordered if name in present]
@@ -751,12 +755,17 @@ def start_checkpoint_evaluation(
     news_root: Path,
     checkpoint: str,
     *,
-    llm: bool,
+    llm: bool = False,
     allow_leak: bool = False,
     split: str = "val",
+    metric: str | None = None,
 ) -> str:
-    """Background ``eval_heldout`` for one checkpoint (fair or in-sample LEAK)."""
-    from uqlab.summarization.annotated_pair_data import (
+    """Background ``eval_heldout`` for one checkpoint (fair or in-sample LEAK).
+
+    ``metric``: ``bert`` (default offline) | ``llm`` | ``lexical``.
+    ``llm=True`` keeps the old call shape (same as ``metric="llm"``).
+    """
+    from uqlab.summarization._annotated_pair_data import (
         article_split_info,
         list_checkpoint_runs,
     )
@@ -768,6 +777,9 @@ def start_checkpoint_evaluation(
         raise FileNotFoundError("eval_heldout.py is not next to the news project venv")
     if split not in {"val", "test"}:
         raise ValueError(f"split must be val or test, got {split!r}")
+    kind = metric or ("llm" if llm else "bert")
+    if kind not in {"bert", "llm", "lexical"}:
+        raise ValueError(f"metric must be bert|llm|lexical, got {kind!r}")
     split_info = article_split_info(news_root)
     if not split_info.exists:
         raise RuntimeError(
@@ -793,7 +805,6 @@ def start_checkpoint_evaluation(
     score_tag = (
         f"{checkpoint}_insample_LEAK_{split}" if allow_leak else checkpoint
     )
-    kind = "llm" if llm else "lexical"
     log_path = scores / f"{score_tag}_{kind}_eval.log"
     command = [
         str(python),
@@ -805,8 +816,14 @@ def start_checkpoint_evaluation(
     ]
     if allow_leak:
         command.append("--allow-leak")
-    if llm:
+    if kind == "llm":
         command.append("--llm")
+        if (scores / f"{score_tag}.jsonl").is_file():
+            command.append("--rescore")
+    elif kind == "lexical":
+        command.append("--lexical-only")
+    else:
+        # bert: rescore saved summaries when present (no regeneration)
         if (scores / f"{score_tag}.jsonl").is_file():
             command.append("--rescore")
     env = os.environ.copy()

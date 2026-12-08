@@ -25,7 +25,7 @@ from uqlab.summarization.annotated_news_paths import (
     _read_json,
     count_jsonl_rows,
 )
-from uqlab.summarization.annotated_pair_data import (
+from uqlab.summarization._annotated_pair_data import (
     PreferencePairFile,
     article_split_info,
     load_article_split,
@@ -56,9 +56,11 @@ def _checkpoint_entry(news_root: Path, path: Path, label: str) -> dict[str, Any]
         score_labels_for_checkpoint,
     )
 
-    sets = [
-        name for name in CHECKPOINT_SET_NAMES if (path / name / "adapter").is_dir()
-    ]
+    sets = sorted(
+        child.name
+        for child in path.iterdir()
+        if child.is_dir() and (child / "adapter").is_dir()
+    )
     if not sets:
         return None
     stamps = [(path / name / "adapter").stat().st_mtime for name in sets]

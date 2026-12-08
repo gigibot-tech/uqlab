@@ -1,6 +1,8 @@
 """Metrics PrefSum can show. Scoring stays in annotated-news-summaries.
 
-Lexical scores are word overlap. LLM scores are the FeedSum judge, 1–5.
+Lexical scores are word-overlap heuristics.
+``non_h_*`` scores are BERTScore (library) — P≈faithfulness, R≈coverage.
+LLM scores are the FeedSum judge, 1–5.
 Add a row here and the select box picks it up.
 """
 
@@ -8,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -18,12 +21,39 @@ class Metric:
     aliases: tuple[str, ...] = ()
 
 
+# Multilingual BERT — German news; override with NON_H_BERT_MODEL env if needed.
+NON_H_BERT_MODEL = "bert-base-multilingual-cased"
+
 METRICS: tuple[Metric, ...] = (
-    Metric("lexical_coverage", "Lexical coverage", "lexical", ("coverage",)),
-    Metric("lexical_faithfulness", "Lexical faithfulness", "lexical", ("faithfulness_proxy",)),
-    Metric("lexical_f_score", "Lexical F-score", "lexical", ("f_score",)),
+    # Bake-off primary metrics first (BERT / LLM), then heuristic lexical.
+    Metric(
+        "non_h_coverage",
+        "Coverage (BERTScore R)",
+        "non_h",
+        ("bertscore_recall",),
+    ),
+    Metric(
+        "non_h_faithfulness",
+        "Faithfulness (BERTScore P)",
+        "non_h",
+        ("bertscore_precision",),
+    ),
+    Metric(
+        "non_h_f_score",
+        "F-score (BERTScore F1)",
+        "non_h",
+        ("bertscore_f1",),
+    ),
     Metric("llm_coverage", "LLM coverage", "llm"),
     Metric("llm_faithfulness", "LLM faithfulness", "llm"),
+    Metric("lexical_coverage", "Lexical coverage (heuristic)", "lexical", ("coverage",)),
+    Metric(
+        "lexical_faithfulness",
+        "Lexical faithfulness (heuristic)",
+        "lexical",
+        ("faithfulness_proxy",),
+    ),
+    Metric("lexical_f_score", "Lexical F-score (heuristic)", "lexical", ("f_score",)),
     Metric("sentences", "Sentences", "length"),
     Metric("words", "Words", "length"),
 )
@@ -194,3 +224,168 @@ def lexical_breakdown(summary: str, article: str, metric_key: str) -> dict:
 
 def lexical_metric_keys() -> list[str]:
     return [metric.key for metric in METRICS if metric.group == "lexical"]
+
+
+def non_h_metric_keys() -> list[str]:
+    return [metric.key for metric in METRICS if metric.group == "non_h"]
+
+
+def bert_score_available() -> bool:
+    try:
+        import bert_score  # noqa: F401
+
+        return True
+    except ImportError:
+        return False
+
+
+_BERT_SCORERS: dict[str, Any] = {}
+
+
+def _bert_scorer(model_type: str = NON_H_BERT_MODEL):
+    """Reuse one BERTScorer per model (avoid reloading weights every pair)."""
+    cached = _BERT_SCORERS.get(model_type)
+    if cached is not None:
+        return cached
+    try:
+        from bert_score import BERTScorer
+    except ImportError as exc:
+        raise ImportError(
+            "non_h_* metrics need the bert-score package "
+            "(pip/uv add bert-score)."
+        ) from exc
+    scorer = BERTScorer(
+        model_type=model_type,
+        lang="de",
+        device="cpu",
+        rescale_with_baseline=False,
+    )
+    _BERT_SCORERS[model_type] = scorer
+    return scorer
+
+
+def non_h_bert_scores_batch(
+    summaries: list[str],
+    articles: list[str],
+    *,
+    model_type: str = NON_H_BERT_MODEL,
+    batch_size: int = 32,
+) -> list[dict[str, float]]:
+    """BERTScore for many pairs (one model load). Empty texts → NaNs."""
+    if len(summaries) != len(articles):
+        raise ValueError("summaries and articles must have the same length")
+    empty = {
+        "non_h_coverage": float("nan"),
+        "non_h_faithfulness": float("nan"),
+        "non_h_f_score": float("nan"),
+    }
+    if not summaries:
+        return []
+    out: list[dict[str, float]] = [dict(empty) for _ in summaries]
+    keep_idx = [
+        i
+        for i, (s, a) in enumerate(zip(summaries, articles))
+        if (s or "").strip() and (a or "").strip()
+    ]
+    if not keep_idx:
+        return out
+    cands = [(summaries[i] or "").strip() for i in keep_idx]
+    refs = [(articles[i] or "").strip() for i in keep_idx]
+    scorer = _bert_scorer(model_type)
+    precision, recall, f1 = scorer.score(cands, refs, batch_size=batch_size)
+    for j, i in enumerate(keep_idx):
+        out[i] = {
+            "non_h_coverage": float(recall[j].item()),
+            "non_h_faithfulness": float(precision[j].item()),
+            "non_h_f_score": float(f1[j].item()),
+        }
+    return out
+
+
+def non_h_bert_scores(
+    summary: str,
+    article: str,
+    *,
+    model_type: str = NON_H_BERT_MODEL,
+) -> dict[str, float]:
+    """BERTScore for one (summary, article) pair.
+
+    Library mapping (``bert_score``; cands=summary, refs=article):
+      P → non_h_faithfulness (summary tokens supported by article)
+      R → non_h_coverage (article tokens covered by summary)
+      F1 → non_h_f_score
+    """
+    return non_h_bert_scores_batch([summary], [article], model_type=model_type)[0]
+
+
+def non_h_breakdown(
+    summary: str,
+    article: str,
+    metric_key: str,
+    *,
+    model_type: str = NON_H_BERT_MODEL,
+    scores: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """PrefSum panel breakdown for ``non_h_*`` (no token lists — embedding match)."""
+    try:
+        values = scores if scores is not None else non_h_bert_scores(
+            summary, article, model_type=model_type
+        )
+        err: str | None = None
+    except ImportError as exc:
+        values = {
+            "non_h_coverage": float("nan"),
+            "non_h_faithfulness": float("nan"),
+            "non_h_f_score": float("nan"),
+        }
+        err = str(exc)
+
+    coverage = values.get("non_h_coverage", float("nan"))
+    faithfulness = values.get("non_h_faithfulness", float("nan"))
+    f_score = values.get("non_h_f_score", float("nan"))
+    score_map = {
+        "non_h_coverage": coverage,
+        "non_h_faithfulness": faithfulness,
+        "non_h_f_score": f_score,
+    }
+    score = score_map.get(metric_key, float("nan"))
+
+    if err:
+        formula = err
+    elif metric_key == "non_h_coverage":
+        formula = (
+            f"non_h_coverage = BERTScore recall ({model_type}) = {coverage:.3f}"
+            if coverage == coverage
+            else "non_h_coverage undefined (empty summary or article)"
+        )
+    elif metric_key == "non_h_faithfulness":
+        formula = (
+            f"non_h_faithfulness = BERTScore precision ({model_type}) = {faithfulness:.3f}"
+            if faithfulness == faithfulness
+            else "non_h_faithfulness undefined (empty summary or article)"
+        )
+    elif metric_key == "non_h_f_score":
+        formula = (
+            f"non_h_f_score = BERTScore F1 ({model_type}) = {f_score:.3f}"
+            if f_score == f_score
+            else "non_h_f_score undefined"
+        )
+    else:
+        formula = "Not a non_h metric."
+
+    return {
+        "n_shared": None,
+        "n_article": None,
+        "n_summary": None,
+        "shared": [],
+        "missing": [],
+        "extra": [],
+        "coverage": coverage,
+        "faithfulness": faithfulness,
+        "f_score": f_score,
+        "score": score,
+        "formula": formula,
+        "library": "bert_score",
+        "model": model_type,
+        "error": err,
+    }

@@ -122,6 +122,7 @@ class PrefSumDataContract(DataPort, Protocol):
         train: float,
         val: float,
         test: float,
+        backend: str = ...,
     ) -> dict[str, Any]: ...
 
     def apply_article_split(
@@ -135,6 +136,20 @@ class PrefSumDataContract(DataPort, Protocol):
         test: float,
         rebuild_pairs: bool = ...,
         size_match_seeds: list[int] | None = ...,
+        set_names: tuple[str, ...] | list[str] | None = ...,
+        write_all_data: bool = ...,
+        backend: str = ...,
+    ) -> dict[str, Any]: ...
+
+    def build_train_preference_pairs(
+        self,
+        news_root: Path,
+        *,
+        set_names: tuple[str, ...] | list[str] | None = ...,
+        write_all_data: bool = ...,
+        size_match_seeds: list[int] | tuple[int, ...] | None = ...,
+        write_full: bool = ...,
+        score_specs: dict[str, dict[str, str]] | None = ...,
     ) -> dict[str, Any]: ...
 
     def checkpoint_lineage(
@@ -273,6 +288,7 @@ _DATA_ATTRS = (
     "list_annotation_datasets",
     "preview_article_split",
     "apply_article_split",
+    "build_train_preference_pairs",
     "checkpoint_lineage",
     "resolve_pairs_path",
     "register_preference_pairs",

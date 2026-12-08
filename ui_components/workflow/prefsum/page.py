@@ -1131,13 +1131,19 @@ class EvaluationSection(BaseModel):
         checkpoint = run["label"]
 
         st.markdown("##### Run scoring")
-        word_col, judge_col = st.columns(2)
-        if word_col.button(
-            "Word-overlap on val",
-            key="btn-eval-lexical",
+        st.caption(
+            "Primary metrics: **BERTScore** (`non_h_*`) or **LLM** (1–5). "
+            "Word-overlap lexical is heuristic-only / secondary."
+        )
+        bert_col, judge_col, lex_col = st.columns(3)
+        if bert_col.button(
+            "BERTScore on val",
+            key="btn-eval-bert",
             disabled=not fair_ok,
+            type="primary",
             help=(
-                f"Fair held-out lexical on §0 val ({counts.get('val')} articles)."
+                f"Fair held-out BERTScore coverage/faithfulness on §0 val "
+                f"({counts.get('val')} articles). Rescores saved summaries when present."
                 if fair_ok
                 else (
                     "Disabled — LEAK checkpoint (use optional expander below)."
@@ -1149,7 +1155,7 @@ class EvaluationSection(BaseModel):
             try:
                 st.success(
                     start_checkpoint_evaluation(
-                        news, checkpoint, llm=False, split="val"
+                        news, checkpoint, metric="bert", split="val"
                     )
                 )
             except Exception as exc:
@@ -1171,7 +1177,21 @@ class EvaluationSection(BaseModel):
             try:
                 st.success(
                     start_checkpoint_evaluation(
-                        news, checkpoint, llm=True, split="val"
+                        news, checkpoint, metric="llm", split="val"
+                    )
+                )
+            except Exception as exc:
+                st.error(str(exc))
+        if lex_col.button(
+            "Lexical only",
+            key="btn-eval-lexical",
+            disabled=not fair_ok,
+            help="Heuristic word-overlap only (not the bake-off default).",
+        ):
+            try:
+                st.success(
+                    start_checkpoint_evaluation(
+                        news, checkpoint, metric="lexical", split="val"
                     )
                 )
             except Exception as exc:
@@ -1211,18 +1231,18 @@ class EvaluationSection(BaseModel):
                     key="eval-leak-split",
                     help="Same §0 ids, but this checkpoint trained on them.",
                 )
-                leak_word, leak_judge = st.columns(2)
-                if leak_word.button(
-                    f"LEAK word-overlap · {leak_split}",
-                    key="btn-eval-leak-lexical",
-                    help="scripts/eval_heldout.py --allow-leak",
+                leak_bert, leak_judge, leak_word = st.columns(3)
+                if leak_bert.button(
+                    f"LEAK BERTScore · {leak_split}",
+                    key="btn-eval-leak-bert",
+                    help="scripts/eval_heldout.py --allow-leak (BERTScore default)",
                 ):
                     try:
                         st.success(
                             start_checkpoint_evaluation(
                                 news,
                                 checkpoint,
-                                llm=False,
+                                metric="bert",
                                 allow_leak=True,
                                 split=leak_split,
                             )
@@ -1230,16 +1250,33 @@ class EvaluationSection(BaseModel):
                     except Exception as exc:
                         st.error(str(exc))
                 if leak_judge.button(
-                    f"LEAK LLM judge · {leak_split}",
-                    key="btn-eval-leak-llm",
-                    help="Not a fair held-out bake-off.",
+                    f"LEAK LLM · {leak_split}",
+                    key="btn-eval-leak-llm-primary",
+                    help="scripts/eval_heldout.py --allow-leak --llm",
                 ):
                     try:
                         st.success(
                             start_checkpoint_evaluation(
                                 news,
                                 checkpoint,
-                                llm=True,
+                                metric="llm",
+                                allow_leak=True,
+                                split=leak_split,
+                            )
+                        )
+                    except Exception as exc:
+                        st.error(str(exc))
+                if leak_word.button(
+                    f"LEAK lexical · {leak_split}",
+                    key="btn-eval-leak-lexical",
+                    help="scripts/eval_heldout.py --allow-leak --lexical-only",
+                ):
+                    try:
+                        st.success(
+                            start_checkpoint_evaluation(
+                                news,
+                                checkpoint,
+                                metric="lexical",
                                 allow_leak=True,
                                 split=leak_split,
                             )

@@ -2,7 +2,15 @@
 
 Streamlit workflow for annotated-news DPO: split → train → continue → eval.
 
-Entry: `streamlit_app_prefsum.py` (`make run-prefsum`, port **8502**).
+Entries:
+
+| App | Entry | Make | Port |
+|-----|-------|------|------|
+| Full PrefSum (§0–§4) | `streamlit_app_prefsum.py` | `make run-prefsum` | **8502** |
+| Simple (split → dims → train → eval) | `streamlit_app_prefsum_simple.py` | `make run-prefsum-simple` | **8503** |
+
+Simple UI: `simple_page.py` (`PrefSumSimplePage`) — same contracts; no continue / lineage.
+**ArticleSplit vs `held_out/`:** [`docs/features/prefsum-held-out.md`](../../../../docs/features/prefsum-held-out.md).
 
 ## How to read the code
 
@@ -12,6 +20,10 @@ Entry: `streamlit_app_prefsum.py` (`make run-prefsum`, port **8502**).
 4. Domain adapters: `annotated_pair_data` / `annotated_news_training` / `annotated_news_eval`.
 
 ### §0 data flow (what goes where)
+
+Short path (source → split → pairs + simple code):
+[`docs/features/prefsum-data-split.md`](../../../../docs/features/prefsum-data-split.md).
+Streamlit map / full coverage tables: [`prefsum-data-split-extras.md`](../../../../docs/features/prefsum-data-split-extras.md).
 
 ```
 annotated-news-summaries/data/{annotation}.jsonl     ← drop Konvens annotation here
@@ -91,7 +103,9 @@ sources = self.contracts.data.list_pair_sources(news)
 | Module | Role |
 |--------|------|
 | `annotated_news_paths` | Root discovery, `dpo_*_root`, `CHECKPOINT_SET_NAMES` |
-| `annotated_pair_data` | data port: `_ArticleSplit` / `ArticleSplit` (§0) + re-exports catalog |
+| `annotated_pair_data` | stable data-port facade + small split/pair orchestrator |
+| `_prefsum_article_split` | annotation loading, score rules, article ID partition, frozen `ArticleSplit` |
+| `_prefsum_preference_pairs` | annotation comparisons → chosen/rejected JSONL pairs |
 | `annotated_pair_catalog` | pair/checkpoint catalogs, lineage, §1–§2 helpers |
 | `annotated_news_eval` | Scores, means, inventory, LLM explain (~eval port) |
 | `annotated_news_training` | Train / continue / download (~training port) |
@@ -101,9 +115,16 @@ sources = self.contracts.data.list_pair_sources(news)
 
 Button **Apply & freeze split** in `DataPreprocessingSection` →
 
-1. `contracts.data.apply_article_split(...)` (`annotated_pair_data._article_split`)
-2. Writes `{news_root}/outputs/dpo_splits/article_split.json` (in-process; no news `features/`)
-4. Optional rebuild → `{news_root}/outputs/dpo_pairs/…`
+1. `DataPreprocessingSection` calls `contracts.data.apply_article_split(...)`.
+2. The `annotated_pair_data` facade calls `_ArticleSplit.apply_article_split` to write
+   `{news_root}/outputs/dpo_splits/article_split.json`.
+3. If pair rebuild is enabled, it calls `_PreferencePairs.build_train_preference_pairs`;
+   both paths share annotation loading and score rules in `_prefsum_article_split`.
+4. Optional pair artifacts are written under `{news_root}/outputs/dpo_pairs/…`.
+
+This keeps the route short: UI section → injected data module → split/pair operation →
+shared annotation helpers. Pair construction imports `ArticleSplit`; the split module
+does not import pair construction, and neither implementation depends on Streamlit.
 
 Preview / list: same module. News `features/preprocessing.py` remains for notebooks only.
 Train / eval still use the news `.venv`.

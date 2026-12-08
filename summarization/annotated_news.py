@@ -24,11 +24,11 @@ from uqlab.summarization.annotated_news_paths import (  # noqa: F401
     list_facets,
     pair_source_dirs,
 )
-from uqlab.summarization.annotated_pair_data import *  # noqa: F403
+from uqlab.summarization._annotated_pair_data import *  # noqa: F403
 from uqlab.summarization.annotated_news_eval import *  # noqa: F403
 
 # Explicit re-exports used by training / experiments (star may hide names).
-from uqlab.summarization.annotated_pair_data import (  # noqa: F401
+from uqlab.summarization._annotated_pair_data import (  # noqa: F401
     ArticleSplit,
     PreferencePairFile,
     list_checkpoint_runs,
@@ -37,6 +37,7 @@ from uqlab.summarization.annotated_pair_data import (  # noqa: F401
     list_annotation_datasets,
     preview_article_split,
     apply_article_split,
+    build_train_preference_pairs,
     checkpoint_lineage,
     continue_pair_sources,
     continued_from_label,

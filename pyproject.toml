@@ -44,6 +44,11 @@ dependencies = [
 ui = [
     "streamlit>=1.33.0",
 ]
+prefsum = [
+    # Non-heuristic coverage/faithfulness (BERTScore P/R/F1) in PrefSum §4
+    "bert-score>=0.3.13",
+    "ftfy>=6.1",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
@@ -56,7 +61,7 @@ ek_fak = [
     "kronfluence>=0.1.0",
 ]
 all = [
-    "uqlab[ui,dev,ek_fak]",
+    "uqlab[ui,dev,ek_fak,prefsum]",
 ]
 
 [project.urls]
